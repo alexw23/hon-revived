@@ -10,6 +10,7 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from pyhon.appliance import HonAppliance
 
+from . import wine_cellar
 from .const import DOMAIN
 from .typedefs import HonEntityDescription
 
@@ -34,6 +35,8 @@ class HonEntity(CoordinatorEntity[DataUpdateCoordinator[dict[str, Any]]]):
         if description is not None:
             self.entity_description = description
             self._attr_unique_id = f"{self._device.unique_id}{description.key}"
+            if name := wine_cellar.zone_entity_name(device, description.key):
+                self._attr_name = name
         else:
             self._attr_unique_id = self._device.unique_id
         self._handle_coordinator_update(update=False)

@@ -15,9 +15,9 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import async_fire_time_changed
 
-from custom_components.hon import wine_cellar
-from tests.conftest import entity_id, make_appliance
-from tests.wine_cellar_data import FakeApi
+from custom_components.hon import _consolidate_wc_zones, wine_cellar
+from tests.conftest import FakeHon, entity_id, make_appliance
+from tests.wine_cellar_data import APPLIANCE, FakeApi
 
 ZONE_1 = "settings.tempSel"
 ZONE_2 = "settings.tempSelZ2"
@@ -231,3 +231,30 @@ async def test_other_appliance_types_unchanged(api: FakeApi) -> None:
     device = await make_appliance(api)
     device._info["applianceTypeName"] = "DW"  # pylint: disable=protected-access
     assert not wine_cellar.is_wine_cellar(device)
+
+
+async def test_wc666_zone_clones_dropped(api: FakeApi) -> None:
+    """A WC666 keeps only its base appliance; other cellars keep their clones."""
+    api.appliance = {**APPLIANCE, "applianceModelId": "666"}
+    wc666 = [await make_appliance(api, zone=z) for z in (1, 2, 0)]
+    hon = FakeHon(wc666)
+    appliances = hon.appliances
+    _consolidate_wc_zones(hon)  # type: ignore[arg-type]
+    assert hon.appliances is appliances  # pyhon's MQTT client holds this list
+    assert [a.zone for a in hon.appliances] == [0]
+
+    api.appliance = APPLIANCE
+    other = FakeHon([await make_appliance(api, zone=z) for z in (1, 2, 0)])
+    _consolidate_wc_zones(other)  # type: ignore[arg-type]
+    assert len(other.appliances) == 3
+
+
+async def test_wc666_zone_entity_names(api: FakeApi) -> None:
+    api.appliance = {**APPLIANCE, "applianceModelId": "666"}
+    wc666 = await make_appliance(api)
+    assert wine_cellar.zone_entity_name(wc666, ZONE_1) == "Upper Zone"
+    assert wine_cellar.zone_entity_name(wc666, ZONE_2) == "Lower Zone"
+    assert wine_cellar.zone_entity_name(wc666, "tempZ2") == "Lower Zone Temperature"
+    api.appliance = APPLIANCE
+    other = await make_appliance(api)
+    assert wine_cellar.zone_entity_name(other, ZONE_1) is None

@@ -35,6 +35,30 @@ def is_wine_cellar(device: HonAppliance) -> bool:
     return getattr(device, "appliance_type", None) == WINE_CELLAR
 
 
+def is_wc666(device: HonAppliance) -> bool:
+    """Two-zone WC666: pyhon splits it into a base appliance and zone clones."""
+    return is_wine_cellar(device) and getattr(device, "model_id", None) == 666
+
+
+# Once the zone clones are dropped, both zones live on one device: name the
+# per-zone entities by zone, or the two climates both read "Wine Cellar".
+WC666_ZONE_NAMES: dict[str, str] = {
+    "settings.tempSel": "Upper Zone",
+    "settings.tempSelZ2": "Lower Zone",
+    "humidityZ1": "Upper Zone Humidity",
+    "humidityZ2": "Lower Zone Humidity",
+    "temp": "Upper Zone Temperature",
+    "tempZ2": "Lower Zone Temperature",
+    "tempSel": "Upper Zone Target Temperature",
+    "tempSelZ2": "Lower Zone Target Temperature",
+}
+
+
+def zone_entity_name(device: HonAppliance, key: str) -> str | None:
+    """Zone name for a WC666 entity key, None for anything else."""
+    return WC666_ZONE_NAMES.get(key) if is_wc666(device) else None
+
+
 def reported(device: HonAppliance, key: str) -> float | str | None:
     """Value the appliance reported (never a command default)."""
     attribute = device.attributes.get("parameters", {}).get(key)

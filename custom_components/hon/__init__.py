@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from pyhon import Hon
 
+from . import wine_cellar
 from .const import (
     CONF_INTEGRATION,
     CONF_REFRESH_TOKEN,
@@ -24,6 +25,26 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _consolidate_wc_zones(hon: Hon) -> None:
+    """Expose a two-zone WC666 wine cellar as one device instead of three.
+
+    pyhon adds a Z1 and a Z2 clone next to the base appliance. The base
+    appliance already carries both zones' parameters, so the clones only
+    duplicate its device and entities.
+    """
+    appliances = hon.appliances
+    kept = [
+        appliance
+        for appliance in appliances
+        if not wine_cellar.is_wc666(appliance) or appliance.zone == 0
+    ]
+    if removed := len(appliances) - len(kept):
+        # Mutate the list in place: pyhon's MQTT client holds this same list.
+        appliances[:] = kept
+        _LOGGER.debug("Dropped %s WC666 zone clones", removed)
+
 
 # pyhon logs every record twice; the HA log gets only the anonymized pyhon_ha copy.
 # The NullHandler stops Python's last-resort handler printing raw records to stderr.
@@ -82,6 +103,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         test_data_path=Path(config_dir),
         refresh_token=entry.data.get(CONF_REFRESH_TOKEN, ""),
     ).create()
+    _consolidate_wc_zones(hon)
 
     # Save the new refresh token; entries created before the marker get it here
     hass.config_entries.async_update_entry(
