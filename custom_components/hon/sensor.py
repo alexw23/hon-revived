@@ -18,19 +18,30 @@ from homeassistant.const import (
     UnitOfMass,
     UnitOfTime,
     UnitOfTemperature,
-    UnitOfDensity,
-    UnitOfRatio,
 )
 from homeassistant.core import callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.core import HomeAssistant
-from pyhon.appliance import HonAppliance
 
 from . import const
 from .const import DOMAIN
 from .entity import HonEntity
 from .util import unique_entities, get_readable
+
+try:  # HA >= 2026.7
+    from homeassistant.const import UnitOfDensity, UnitOfRatio
+
+    MICROGRAMS_PER_CUBIC_METER: str = UnitOfDensity.MICROGRAMS_PER_CUBIC_METER
+    PARTS_PER_MILLION: str = UnitOfRatio.PARTS_PER_MILLION
+except ImportError:  # HA < 2026.7
+    from homeassistant.const import (
+        CONCENTRATION_MICROGRAMS_PER_CUBIC_METER,
+        CONCENTRATION_PARTS_PER_MILLION,
+    )
+
+    MICROGRAMS_PER_CUBIC_METER = CONCENTRATION_MICROGRAMS_PER_CUBIC_METER
+    PARTS_PER_MILLION = CONCENTRATION_PARTS_PER_MILLION
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -82,7 +93,7 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
         HonSensorEntityDescription(
             key="currentElectricityUsed",
             name="Current Electricity Used",
-            state_class=SensorStateClass.MEASUREMENT,
+            state_class=SensorStateClass.TOTAL_INCREASING,
             device_class=SensorDeviceClass.ENERGY,
             native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
             icon="mdi:lightning-bolt",
@@ -91,7 +102,7 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
         HonSensorEntityDescription(
             key="currentWaterUsed",
             name="Current Water Used",
-            state_class=SensorStateClass.MEASUREMENT,
+            state_class=SensorStateClass.TOTAL_INCREASING,
             device_class=SensorDeviceClass.WATER,
             native_unit_of_measurement=UnitOfVolume.LITERS,
             icon="mdi:water",
@@ -482,19 +493,19 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
         ),
         HonSensorEntityDescription(
             key="currentElectricityUsed",
-            translation_key="current_electricity_used",
+            translation_key="energy_current",
             icon="mdi:lightning-bolt",
             native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
             device_class=SensorDeviceClass.ENERGY,
-            state_class=SensorStateClass.MEASUREMENT,
+            state_class=SensorStateClass.TOTAL_INCREASING,
         ),
         HonSensorEntityDescription(
             key="currentWaterUsed",
-            translation_key="current_water_used",
+            translation_key="water_current",
             icon="mdi:water",
             native_unit_of_measurement=UnitOfVolume.LITERS,
             device_class=SensorDeviceClass.VOLUME,
-            state_class=SensorStateClass.MEASUREMENT,
+            state_class=SensorStateClass.TOTAL_INCREASING,
         ),
         HonSensorEntityDescription(
             key="currentCycleTime",
@@ -808,28 +819,28 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
             name="CO Level",
             state_class=SensorStateClass.MEASUREMENT,
             device_class=SensorDeviceClass.CO,
-            native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
+            native_unit_of_measurement=PARTS_PER_MILLION,
         ),
         HonSensorEntityDescription(
             key="pm10ValueIndoor",
             name="PM 10",
             state_class=SensorStateClass.MEASUREMENT,
             device_class=SensorDeviceClass.PM10,
-            native_unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
+            native_unit_of_measurement=MICROGRAMS_PER_CUBIC_METER,
         ),
         HonSensorEntityDescription(
             key="pm2p5ValueIndoor",
             name="PM 2.5",
             state_class=SensorStateClass.MEASUREMENT,
             device_class=SensorDeviceClass.PM25,
-            native_unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
+            native_unit_of_measurement=MICROGRAMS_PER_CUBIC_METER,
         ),
         HonSensorEntityDescription(
             key="vocValueIndoor",
             name="VOC",
             state_class=SensorStateClass.MEASUREMENT,
             device_class=SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS,
-            native_unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
+            native_unit_of_measurement=MICROGRAMS_PER_CUBIC_METER,
             translation_key="voc",
         ),
         HonSensorEntityDescription(
@@ -873,12 +884,21 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
         ),
         HonSensorEntityDescription(
             key="tempSelZ3",
-            name="Temperature",
+            name="Selected Temperature",
             icon="mdi:snowflake-thermometer",
             state_class=SensorStateClass.MEASUREMENT,
             device_class=SensorDeviceClass.TEMPERATURE,
             native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-            translation_key="temperature",
+            translation_key="target_temperature",
+        ),
+        HonSensorEntityDescription(
+            key="tempZ2",
+            name="Temperature Freezer",
+            icon="mdi:snowflake-thermometer",
+            state_class=SensorStateClass.MEASUREMENT,
+            device_class=SensorDeviceClass.TEMPERATURE,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            translation_key="freezer_temp",
         ),
         HonSensorEntityDescription(
             key="errors", name="Error", icon="mdi:math-log", translation_key="errors"
@@ -913,35 +933,13 @@ async def async_setup_entry(
 class HonSensorEntity(HonEntity, SensorEntity):
     entity_description: HonSensorEntityDescription
 
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        entry: ConfigEntry,
-        device: HonAppliance,
-        description: HonSensorEntityDescription,
-    ) -> None:
-        super().__init__(hass, entry, device, description)
-        if device.appliance_type == "WC" and device.model_id == 666:
-            zone_entity_names = {
-                "humidityZ1": "Upper Zone Humidity",
-                "humidityZ2": "Lower Zone Humidity",
-                "temp": "Upper Zone Temperature",
-                "tempZ2": "Lower Zone Temperature",
-                "tempSel": "Upper Zone Target Temperature",
-                "tempSelZ2": "Lower Zone Target Temperature",
-            }
-            if name := zone_entity_names.get(description.key):
-                self._attr_name = name
-
     @callback
     def _handle_coordinator_update(self, update: bool = True) -> None:
         value = self._device.get(self.entity_description.key, "")
         if self.entity_description.key == "programName":
-            if options := self._device.settings.get("startProgram.program"):
-                self._attr_options = options.values + ["No Program"]
-            else:
-                self._attr_options = ["No Program"]
-                value = "No Program"
+            if not (options := self._device.settings.get("startProgram.program")):
+                raise ValueError
+            self._attr_options = options.values + ["No Program"]
         elif self.entity_description.option_list is not None:
             self._attr_options = list(self.entity_description.option_list.values())
             value = str(get_readable(self.entity_description, value))

@@ -1,5 +1,4 @@
 import logging
-from typing import Any
 from dataclasses import dataclass
 
 from homeassistant.components.binary_sensor import (
@@ -14,7 +13,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
 from .entity import HonEntity
-from .util import CONNECTION_KEY, connection_category, unique_entities
+from .util import unique_entities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,11 +27,17 @@ BINARY_SENSORS: dict[str, tuple[HonBinarySensorEntityDescription, ...]] = {
     "WM": (
         HonBinarySensorEntityDescription(
             key="attributes.lastConnEvent.category",
-            name="Remote Control",
+            name="Connection",
             device_class=BinarySensorDeviceClass.CONNECTIVITY,
             on_value="CONNECTED",
-            icon="mdi:remote",
-            translation_key="remote_control",
+            translation_key="connection",
+        ),
+        HonBinarySensorEntityDescription(
+            key="remoteCtrValid",
+            name="Remote Control Enabled",
+            on_value=1,
+            icon="mdi:remote-tv",
+            translation_key="remote_control_enabled",
         ),
         HonBinarySensorEntityDescription(
             key="doorLockStatus",
@@ -116,6 +121,13 @@ BINARY_SENSORS: dict[str, tuple[HonBinarySensorEntityDescription, ...]] = {
             translation_key="connection",
         ),
         HonBinarySensorEntityDescription(
+            key="remoteCtrValid",
+            name="Remote Control Enabled",
+            on_value=1,
+            icon="mdi:remote-tv",
+            translation_key="remote_control_enabled",
+        ),
+        HonBinarySensorEntityDescription(
             key="doorStatus",
             name="Door",
             device_class=BinarySensorDeviceClass.DOOR,
@@ -135,8 +147,14 @@ BINARY_SENSORS: dict[str, tuple[HonBinarySensorEntityDescription, ...]] = {
             name="Connection",
             device_class=BinarySensorDeviceClass.CONNECTIVITY,
             on_value="CONNECTED",
-            icon="mdi:wifi",
             translation_key="connection",
+        ),
+        HonBinarySensorEntityDescription(
+            key="remoteCtrValid",
+            name="Remote Control Enabled",
+            on_value=1,
+            icon="mdi:remote-tv",
+            translation_key="remote_control_enabled",
         ),
         HonBinarySensorEntityDescription(
             key="attributes.parameters.onOffStatus",
@@ -199,8 +217,14 @@ BINARY_SENSORS: dict[str, tuple[HonBinarySensorEntityDescription, ...]] = {
             name="Connection",
             device_class=BinarySensorDeviceClass.CONNECTIVITY,
             on_value="CONNECTED",
-            icon="mdi:wifi",
             translation_key="connection",
+        ),
+        HonBinarySensorEntityDescription(
+            key="remoteCtrValid",
+            name="Remote Control Enabled",
+            on_value=1,
+            icon="mdi:remote-tv",
+            translation_key="remote_control_enabled",
         ),
         HonBinarySensorEntityDescription(
             key="attributes.parameters.onOffStatus",
@@ -255,6 +279,13 @@ BINARY_SENSORS: dict[str, tuple[HonBinarySensorEntityDescription, ...]] = {
             device_class=BinarySensorDeviceClass.CONNECTIVITY,
             on_value="CONNECTED",
             translation_key="connection",
+        ),
+        HonBinarySensorEntityDescription(
+            key="remoteCtrValid",
+            name="Remote Control Enabled",
+            on_value=1,
+            icon="mdi:remote-tv",
+            translation_key="remote_control_enabled",
         ),
         HonBinarySensorEntityDescription(
             key="doorStatus",
@@ -425,18 +456,16 @@ async def async_setup_entry(
 class HonBinarySensorEntity(HonEntity, BinarySensorEntity):
     entity_description: HonBinarySensorEntityDescription
 
-    def _value(self) -> Any:
-        if self.entity_description.key == CONNECTION_KEY:
-            return connection_category(self._device)
-        attr = self._device.get(self.entity_description.key, None)
-        return attr.value if hasattr(attr, "value") else attr
-
     @property
     def is_on(self) -> bool:
-        return bool(self._value() == self.entity_description.on_value)
+        attr = self._device.get(self.entity_description.key, None)
+        value = attr.value if hasattr(attr, "value") else attr
+        return bool(value == self.entity_description.on_value)
 
     @callback
     def _handle_coordinator_update(self, update: bool = True) -> None:
-        self._attr_native_value = self._value() == self.entity_description.on_value
+        attr = self._device.get(self.entity_description.key, None)
+        value = attr.value if hasattr(attr, "value") else attr
+        self._attr_native_value = value == self.entity_description.on_value
         if update:
             self.schedule_update_ha_state()

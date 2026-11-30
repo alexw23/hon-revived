@@ -14,7 +14,7 @@ from pyhon.parameter.range import HonParameterRange
 
 from .const import DOMAIN
 from .entity import HonEntity
-from .util import connection_category, unique_entities
+from .util import unique_entities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -157,6 +157,8 @@ SWITCHES: dict[str, tuple[SwitchEntityDescription, ...]] = {
             turn_on_key="startProgram",
             turn_off_key="stopProgram",
             translation_key="tumble_dryer",
+            # running, paused, delayed start (selected / counting down), stopping
+            on_mach_modes=(2, 3, 4, 5, 9),
         ),
         HonControlSwitchEntityDescription(
             key="pause",
@@ -214,6 +216,8 @@ SWITCHES: dict[str, tuple[SwitchEntityDescription, ...]] = {
             turn_on_key="startProgram",
             turn_off_key="stopProgram",
             translation_key="washer_dryer",
+            # running, paused, delayed start (selected / counting down), stopping
+            on_mach_modes=(2, 3, 4, 5, 9),
         ),
         HonControlSwitchEntityDescription(
             key="pause",
@@ -447,20 +451,24 @@ class HonSwitchEntity(HonEntity, SwitchEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         setting = self._device.settings[f"settings.{self.entity_description.key}"]
-        if type(setting) == HonParameter:
+        if type(setting) is HonParameter:
             return
         setting.value = setting.max if isinstance(setting, HonParameterRange) else 1
         self.schedule_update_ha_state()
-        await self._device.commands["settings"].send()
+        await self._device.commands["settings"].send_specific(
+            [self.entity_description.key]
+        )
         self.coordinator.async_set_updated_data({})
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         setting = self._device.settings[f"settings.{self.entity_description.key}"]
-        if type(setting) == HonParameter:
+        if type(setting) is HonParameter:
             return
         setting.value = setting.min if isinstance(setting, HonParameterRange) else 0
         self.schedule_update_ha_state()
-        await self._device.commands["settings"].send()
+        await self._device.commands["settings"].send_specific(
+            [self.entity_description.key]
+        )
         self.coordinator.async_set_updated_data({})
 
     @property
@@ -470,7 +478,7 @@ class HonSwitchEntity(HonEntity, SwitchEntity):
             return False
         if not self._device.get("remoteCtrValid", 1) == 1:
             return False
-        if connection_category(self._device) == "DISCONNECTED":
+        if self._device.get("attributes.lastConnEvent.category") == "DISCONNECTED":
             return False
         setting = self._device.settings[f"settings.{self.entity_description.key}"]
         if isinstance(setting, HonParameterRange) and len(setting.values) < 2:
@@ -558,7 +566,7 @@ class HonConfigSwitchEntity(HonEntity, SwitchEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         setting = self._device.settings[self.entity_description.key]
-        if type(setting) == HonParameter:
+        if type(setting) is HonParameter:
             return
         setting.value = setting.max if isinstance(setting, HonParameterRange) else "1"
         self.coordinator.async_set_updated_data({})
@@ -566,7 +574,7 @@ class HonConfigSwitchEntity(HonEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         setting = self._device.settings[self.entity_description.key]
-        if type(setting) == HonParameter:
+        if type(setting) is HonParameter:
             return
         setting.value = setting.min if isinstance(setting, HonParameterRange) else "0"
         self.coordinator.async_set_updated_data({})
