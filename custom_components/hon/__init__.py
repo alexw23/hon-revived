@@ -10,9 +10,11 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv, aiohttp_client
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from pyhon import Hon
+from pyhon.appliance import HonAppliance
 
 from . import wine_cellar
 from .const import (
@@ -23,28 +25,9 @@ from .const import (
     MOBILE_ID,
     PLATFORMS,
 )
+from .entity import appliance_device_info
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _consolidate_wc_zones(hon: Hon) -> None:
-    """Expose a two-zone WC666 wine cellar as one device instead of three.
-
-    pyhon adds a Z1 and a Z2 clone next to the base appliance. The base
-    appliance already carries both zones' parameters, so the clones only
-    duplicate its device and entities.
-    """
-    appliances = hon.appliances
-    kept = [
-        appliance
-        for appliance in appliances
-        if not wine_cellar.is_wc666(appliance) or appliance.zone == 0
-    ]
-    if removed := len(appliances) - len(kept):
-        # Mutate the list in place: pyhon's MQTT client holds this same list.
-        appliances[:] = kept
-        _LOGGER.debug("Dropped %s WC666 zone clones", removed)
-
 
 # pyhon logs every record twice; the HA log gets only the anonymized pyhon_ha copy.
 # The NullHandler stops Python's last-resort handler printing raw records to stderr.
@@ -90,6 +73,30 @@ async def check_awscrt_version(hass: HomeAssistant) -> None:
     )
 
 
+@callback
+def _async_prepare_wine_cellars(
+    hass: HomeAssistant, entry: ConfigEntry, appliances: list[HonAppliance]
+) -> None:
+    """Two-zone cellars: register the base devices before their zone devices
+    (child devices need their parent registered) and remove the entities each
+    device no longer creates."""
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+    for device in appliances:
+        if (zone := wine_cellar.cellar_zone(device)) is None:
+            continue
+        if zone == 0:
+            device_registry.async_get_or_create(
+                config_entry_id=entry.entry_id, **appliance_device_info(device)
+            )
+        for unique_id in wine_cellar.stale_unique_ids(device):
+            for platform in ("climate", "sensor", "light", "switch"):
+                if entity_id := entity_registry.async_get_entity_id(
+                    platform, DOMAIN, unique_id
+                ):
+                    entity_registry.async_remove(entity_id)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await check_awscrt_version(hass)
     session = aiohttp_client.async_get_clientsession(hass)
@@ -103,7 +110,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         test_data_path=Path(config_dir),
         refresh_token=entry.data.get(CONF_REFRESH_TOKEN, ""),
     ).create()
-    _consolidate_wc_zones(hon)
 
     # Save the new refresh token; entries created before the marker get it here
     hass.config_entries.async_update_entry(
@@ -123,6 +129,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.unique_id] = {"hon": hon, "coordinator": coordinator}
 
+    _async_prepare_wine_cellars(hass, entry, hon.appliances)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     return True
